@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Stark HUD - Planetary Recon</title>
+    <!-- CesiumJS -->
+    <script src="https://cesium.com/downloads/cesiumjs/releases/1.113/Build/Cesium/Cesium.js"></script>
+    <link href="https://cesium.com/downloads/cesiumjs/releases/1.113/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #000;
+            font-family: 'Orbitron', sans-serif;
+        }
+
+        video {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            object-fit: cover;
+            transform: scaleX(-1);
+            filter: brightness(0.2) contrast(1.2) hue-rotate(180deg);
+            z-index: 1;
+            pointer-events: none;
+        }
+
+        #cesiumContainer {
+            width: 100vw;
+            height: 100vh;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            z-index: 2;
+            position: relative;
+        }
+
+        /* HUD OVERLAY */
+        #hud {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 5;
+            color: #08f7da;
+            text-shadow: 0 0 5px #08f7da;
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 24px;
+            letter-spacing: 2px;
+        }
+
+        .data-row {
+            font-family: monospace;
+            font-size: 14px;
+            margin-top: 5px;
+            color: #fff;
+        }
+
+        /* Crosshair */
+        .crosshair {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            width: 40px;
+            height: 40px;
+            transform: translate(-50%, -50%);
+            border: 1px solid rgba(8, 247, 218, 0.5);
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        .crosshair::before,
+        .crosshair::after {
+            content: '';
+            position: absolute;
+            background: #08f7da;
+        }
+
+        .crosshair::before {
+            top: 19px;
+            left: 0;
+            width: 40px;
+            height: 2px;
+        }
+
+        .crosshair::after {
+            top: 0;
+            left: 19px;
+            width: 2px;
+            height: 40px;
+        }
+
+        /* Credits footer hidden */
+        .cesium-widget-credits {
+            display: none !important;
+        }
+    </style>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+</head>
+
+<body>
+
+    <video id="cam" autoplay muted></video>
+
+    <div id="hud">
+        <h1>GLOBAL RECON</h1>
+        <div class="data-row" id="status">SYSTEM INITIALIZING...</div>
+        <div class="data-row" id="loc">LAT: -- LON: --</div>
+        <div class="data-row" id="alt">ALT: -- KM</div>
+        <div class="data-row" id="hands">HANDS: 0</div>
+    </div>
+
+    <div class="crosshair"></div>
+
+    <div id="cesiumContainer"></div>
+
+    <script>
+        // Just in case Token is needed (Using default ion token often works for dev, or specific key if provided)
+        // If this fails, user might need a token, but usually basic Cesium works without one for a while
+        // Cesium.Ion.defaultAccessToken = 'YOUR_TOKEN_HERE'; 
+
+        const viewer = new Cesium.Viewer('cesiumContainer', {
+            terrainProvider: Cesium.createWorldTerrain(),
+            baseLayerPicker: false,
+            geocoder: false,
+            homeButton: false,
+            infoBox: false,
+            sceneModePicker: false,
+            selectionIndicator: false,
+            timeline: false,
+            navigationHelpButton: false,
+            animation: false,
+            fullscreenButton: false,
+            skyAtmosphere: true,
+            globe: true
+        });
+
+        // Remove credits to clean up HUD (Note: technically against Terms for production, OK for local demo)
+        viewer.scene.globe.depthTestAgainstTerrain = true;
+
+        // Start view
+        viewer.camera.setView({
+            destination: Cesium.Cartesian3.fromDegrees(-98.0, 40.0, 15000000.0) // Space view over US
+        });
+
+        // --- LOGIC ---
+        let target = {
+            lat: 40.0,
+            lon: -98.0,
+            height: 15000000.0, // meters
+            heading: 0.0,
+            pitch: -90.0,
+            roll: 0.0
+        };
+
+        // Camera feed
+        navigator.mediaDevices.getUserMedia({ video: true }).then(s => {
+            document.getElementById('cam').srcObject = s;
+        });
+
+        const ws = new WebSocket("ws://localhost:8765");
+        ws.onopen = () => { document.getElementById('status').innerText = "SAT-LINK ESTABLISHED"; };
+        ws.onclose = () => { document.getElementById('status').innerText = "OFFLINE"; };
+
+        ws.onmessage = (e) => {
+            const d = JSON.parse(e.data);
+            document.getElementById('hands').innerText = `HANDS: ${d.hands || (d.pinch > 0 ? 1 : 0)}`;
+
+            // --- MAPPING LOGIC ---
+            // X/Y (Hand Pos) -> Panning Speed (Velocity based control)
+            // If hand is center (0.5, 0.5), no movement.
+            // Hand right (>0.6) -> Rotate Right. Hand left (<0.4) -> Rotate Left.
+
+            const deadzone = 0.1;
+            const dx = d.x - 0.5;
+            const dy = d.y - 0.5;
+
+            // Rotation / Panning Factor depends on Zoom level (move faster when higher up)
+            const moveFactor = (target.height / 10000000) * 2.0;
+
+            if (Math.abs(dx) > deadzone) {
+                target.lon += dx * moveFactor;
+            }
+            if (Math.abs(dy) > deadzone) {
+                target.lat -= dy * moveFactor; // Invert Y (Hand up = lat up)
+            }
+
+            // Zoom (Pinch) - 2 Hands
+            if (d.hands >= 2) {
+                // d.pinch is ~0.0 to 1.0+
+                // Far apart (high pinch) -> Zoom In (Lower height)
+                // Close together (low pinch) -> Zoom Out (Higher height)
+
+                // Map 0.1->0.8 to [20,000 km, 1000 km]
+                // We want discrete control or velocity?
+                // Let's do velocity for smoothness
+                // Wait, d.pinch is absolute distance. 
+                // Let's map directly: Large pinch = Low Height (Zoom In)
+
+                // Inverted logic from Solar system maybe? User preference varies.
+                // Usually "Spread" = Magnify = Zoom In.
+                // So High Pinch = Zoom In.
+
+                let zoomFactor = 1.0;
+                if (d.pinch > 0.4) zoomFactor = 0.95; // Zoom In
+                if (d.pinch < 0.2) zoomFactor = 1.05; // Zoom Out
+
+                target.height *= zoomFactor;
+
+                // Clamps
+                if (target.height < 500) target.height = 500; // 500m min
+                if (target.height > 25000000) target.height = 25000000;
+            }
+
+            // Orientation (Hand Rotation)
+            // Roll hand -> Roll camera? 
+            // Pitch hand (tilt up/down) -> Camera Pitch (look at horizon)
+
+            // d.rx (Pitch) is ~ -0.5 to 0.5
+            // Standard pitch is -90 (looking down). 
+            // Hand tilt up -> look up (-60? 0?)
+
+            let pitchOffset = d.rx * 50; // Degrees
+            target.pitch = -90 + pitchOffset;
+            if (target.pitch > 0) target.pitch = 0; // Don't look at sky upside down
+
+            // Heading (Yaw) -> d.ry
+            target.heading = d.ry; // Radians roughly
+
+            // --- APPLY TO CAMERA ---
+            // Smoothly move current camera to target
+            // Cesium's flyTo is too jerky for real-time. We use setView or lookAt.
+
+            // For simplicity in this loop, we update target variables and apply them directly 
+            // with some smoothing "momentum" logic if possible, but direct set is responsive.
+
+            viewer.camera.setView({
+                destination: Cesium.Cartesian3.fromDegrees(target.lon, target.lat, target.height),
+                orientation: {
+                    heading: target.heading,
+                    pitch: Cesium.Math.toRadians(target.pitch),
+                    roll: 0.0
+                }
+            });
+
+            // Update HUD
+            document.getElementById('loc').innerText = `LAT: ${target.lat.toFixed(2)} LON: ${target.lon.toFixed(2)}`;
+            document.getElementById('alt').innerText = `ALT: ${(target.height / 1000).toFixed(1)} KM`;
+        };
+
+    </script>
+</body>
+
+</html>

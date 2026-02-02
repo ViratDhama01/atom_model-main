@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Stark HUD - Solar System Simulation</title>
+    <style>
+        body {
+            margin: 0;
+            background: #000;
+            overflow: hidden;
+            font-family: 'Orbitron', sans-serif;
+            color: #08f7da;
+        }
+
+        video {
+            position: fixed;
+            width: 100vw;
+            height: 100vh;
+            object-fit: cover;
+            transform: scaleX(-1);
+            filter: brightness(0.1) contrast(1.2);
+            z-index: 1;
+        }
+
+        canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            z-index: 2;
+            pointer-events: none;
+        }
+
+        .hud-overlay {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            text-align: right;
+            z-index: 3;
+            text-shadow: 0 0 10px #08f7da;
+        }
+
+        .hud-mode {
+            font-size: 24px;
+            font-weight: bold;
+        }
+
+        .hud-sub {
+            font-size: 14px;
+            opacity: 0.8;
+        }
+
+        #controls-hint {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255, 255, 255, 0.7);
+            font-size: 12px;
+            z-index: 3;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 5px 15px;
+            border-radius: 15px;
+        }
+    </style>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+</head>
+
+<body>
+
+    <video id="cam" autoplay muted></video>
+
+    <div class="hud-overlay">
+        <div class="hud-mode">SOLAR SYSTEM</div>
+        <div class="hud-sub" id="status">INITIALIZING...</div>
+        <div class="hud-sub" id="hand-count">HANDS DETECTED: 0</div>
+        <div class="hud-sub" id="zoom-level">ZOOM: 1.0x</div>
+    </div>
+
+    <div id="controls-hint">Gesture: Spread hands to zoom, Rotate hand to tilt</div>
+
+    <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+
+    <script>
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 2000);
+        camera.position.set(0, 30, 80);
+        camera.lookAt(0, 0, 0);
+
+        const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        const solarGroup = new THREE.Group();
+        scene.add(solarGroup);
+
+        // --- TEXTURE LOADER ---
+        const texLoader = new THREE.TextureLoader();
+        const loadTex = (url) => texLoader.load(url);
+
+        // --- ASSETS (Textures) ---
+        // Using higher res textures where available via standard public URLs
+        const texSun = 'https://upload.wikimedia.org/wikipedia/commons/9/9b/Sun_texture.jpg'; // Wikimedia
+        const texMercury = 'https://upload.wikimedia.org/wikipedia/commons/3/30/Mercury_in_color_-_Prockter07_centered.jpg';
+        const texVenus = 'https://upload.wikimedia.org/wikipedia/commons/e/e5/Venus-real_color.jpg';
+        const texEarth = 'https://upload.wikimedia.org/wikipedia/commons/c/cF/Earthmap1000x500.jpg';
+        const texMoon = 'https://upload.wikimedia.org/wikipedia/commons/d/d1/Moon_texture_map.jpg';
+        const texMars = 'https://upload.wikimedia.org/wikipedia/commons/0/02/OSIRIS_Mars_true_color.jpg';
+        const texJupiter = 'https://upload.wikimedia.org/wikipedia/commons/e/e2/Jupiter.jpg';
+        const texSaturn = 'https://upload.wikimedia.org/wikipedia/commons/0/0c/Saturn_-_Hubble_2004-03-23.jpg';
+
+        // --- SUN ---
+        const sunGeo = new THREE.SphereGeometry(10, 64, 64);
+        const sunMat = new THREE.MeshBasicMaterial({
+            map: loadTex(texSun),
+            color: 0xffaa00
+        });
+        const sun = new THREE.Mesh(sunGeo, sunMat);
+        solarGroup.add(sun);
+
+        // Sun Glow
+        const sunLight = new THREE.PointLight(0xffffff, 2, 500);
+        solarGroup.add(sunLight);
+        const sunGlow = new THREE.Mesh(
+            new THREE.SphereGeometry(10.5, 32, 32),
+            new THREE.MeshBasicMaterial({ color: 0xffaa00, transparent: true, opacity: 0.3 })
+        );
+        solarGroup.add(sunGlow);
+
+
+        // --- PLANETS ---
+        function createPlanet(size, distance, textureUrl, speed) {
+            const orbitGroup = new THREE.Group(); // Pivot for orbit
+            solarGroup.add(orbitGroup);
+
+            const mesh = new THREE.Mesh(
+                new THREE.SphereGeometry(size, 32, 32),
+                new THREE.MeshStandardMaterial({
+                    map: loadTex(textureUrl),
+                    roughness: 0.8
+                })
+            );
+            mesh.position.x = distance;
+            orbitGroup.add(mesh);
+
+            // Orbit Path (Visual)
+            const orbitPath = new THREE.Mesh(
+                new THREE.RingGeometry(distance - 0.2, distance + 0.2, 64),
+                new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.1, wireframe: false })
+            );
+            orbitPath.rotation.x = Math.PI / 2;
+            solarGroup.add(orbitPath);
+
+            return { orbitGroup, mesh, speed, distance };
+        }
+
+        const planets = [
+            createPlanet(2, 18, texMercury, 0.02),
+            createPlanet(3, 28, texVenus, 0.015),
+            createPlanet(3.2, 40, texEarth, 0.01),
+            createPlanet(2.5, 55, texMars, 0.008),
+            createPlanet(7, 80, texJupiter, 0.005),
+            createPlanet(6, 110, texSaturn, 0.004)
+        ];
+
+        // Earth's Moon
+        const earthObj = planets[2].mesh;
+        const moon = new THREE.Mesh(
+            new THREE.SphereGeometry(0.8, 16, 16),
+            new THREE.MeshStandardMaterial({ map: loadTex(texMoon) })
+        );
+        moon.position.x = 5;
+        earthObj.add(moon);
+
+
+        // Saturn Rings
+        const saturnObj = planets[5].mesh;
+        const ringGeo = new THREE.RingGeometry(7, 12, 64);
+        const ringMat = new THREE.MeshBasicMaterial({
+            color: 0xaa8866, side: THREE.DoubleSide, transparent: true, opacity: 0.6
+        });
+        const saturnRings = new THREE.Mesh(ringGeo, ringMat);
+        saturnRings.rotation.x = Math.PI / 2;
+        saturnObj.add(saturnRings);
+
+
+        // --- STARS (Particle System) ---
+        const starGeo = new THREE.BufferGeometry();
+        const starCount = 2000;
+        const posArray = new Float32Array(starCount * 3);
+        for (let i = 0; i < starCount * 3; i++) {
+            posArray[i] = (Math.random() - 0.5) * 800; // Spread wide
+        }
+        starGeo.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+        const starMat = new THREE.PointsMaterial({ size: 0.7, color: 0xffffff });
+        const stars = new THREE.Points(starGeo, starMat);
+        scene.add(stars);
+
+
+        // --- LOGIC ---
+        let target = { x: 0, y: 0, zoom: 60, rx: 0, ry: 0 }; // Camera zoom by Z position
+
+        navigator.mediaDevices.getUserMedia({ video: true }).then(s => {
+            document.getElementById('cam').srcObject = s;
+        });
+
+        const ws = new WebSocket("ws://localhost:8765");
+        ws.onopen = () => { document.getElementById('status').innerText = "SYSTEM ONLINE"; };
+        ws.onmessage = (e) => {
+            const d = JSON.parse(e.data);
+
+            // d.hands is the count of detected hands
+            document.getElementById('hand-count').innerText = `HANDS DETECTED: ${d.hands || (d.pinch > 0 ? 1 : 0)}`;
+
+            // Panning (Tilt)
+            target.rx = d.rx * 0.5; // Pitch
+            target.ry = d.ry * 0.5; // Yaw
+
+            // Zoom Logic
+            // d.pinch from 2 hands is distance roughly 0 to 1.0+
+            // High pinch (hands far apart) -> Zoom out (Camera far) ??
+            // Actually, usually "Spread" = Zoom IN? No, "Pinch" = Zoom OUT typically means bring fingers together.
+            // Let's do: Hands far (High pinch val) = Zoom IN (Camera close)
+            // Hands close (Low pinch val) = Zoom OUT (Camera far)
+            if (d.hands >= 2) {
+                // Multi-hand zoom
+                // d.pinch is ~0.1 to 1.0
+                let z = 150 - (d.pinch * 100);
+                if (z < 20) z = 20; // Min distance
+                if (z > 200) z = 200;
+                target.zoom = z;
+            } else {
+                // Single hand zoom (traditional pinch)
+                // d.pinch is usually 0 to 1 for single hand too
+                // Let's keep it simpler or consistent
+                // If single hand, maybe just constant or slight adjustment
+                if (d.pinch > 0.9) target.zoom -= 2; // Pinch out
+                if (d.pinch < 0.2 && d.pinch > 0) target.zoom += 2; // Pinch in
+            }
+            document.getElementById('zoom-level').innerText = `CAM DIST: ${Math.round(target.zoom)}`;
+        };
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Planet Orbits
+            planets.forEach(p => {
+                p.orbitGroup.rotation.y += p.speed;
+                p.mesh.rotation.y += 0.01; // Self rotation
+            });
+            // Moon orbit
+            moon.position.x = Math.cos(Date.now() * 0.002) * 5;
+            moon.position.z = Math.sin(Date.now() * 0.002) * 5;
+
+            // Camera Physics
+            // Smooth Zoom
+            camera.position.z += (target.zoom - camera.position.z) * 0.05;
+
+            // Rotate entire solar system based on hand tilt
+            // We rotate the group so lighting/camera stays relative or fixed
+            solarGroup.rotation.x += (target.rx - solarGroup.rotation.x) * 0.1;
+            solarGroup.rotation.y += (target.ry - solarGroup.rotation.y) * 0.1;
+
+            renderer.render(scene, camera);
+        }
+
+        animate();
+
+        window.onresize = () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        };
+    </script>
+</body>
+
+</html>

@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Stark HUD - Planetary Surveillance</title>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; font-family: 'Orbitron', sans-serif; color: #08f7da; }
+        
+        video {
+            position: fixed; width: 100vw; height: 100vh;
+            object-fit: cover; transform: scaleX(-1);
+            filter: brightness(0.2) contrast(1.4) saturate(0.2) hue-rotate(130deg); 
+            z-index: 1;
+        }
+
+        canvas { position: fixed; top: 0; left: 0; z-index: 2; pointer-events: none; }
+
+        /* HUD SIDE CUTS */
+        .hud-side {
+            position: fixed; top: 10%; height: 80%; width: 250px;
+            z-index: 3; background: rgba(8, 247, 218, 0.05);
+            border: 1px solid rgba(8, 247, 218, 0.3);
+            padding: 15px; box-sizing: border-box;
+            backdrop-filter: blur(5px);
+            clip-path: polygon(0% 0%, 100% 5%, 100% 95%, 0% 100%);
+        }
+        #hud-left { left: 20px; border-left: 4px solid #08f7da; }
+        #hud-right { right: 20px; border-right: 4px solid #08f7da; clip-path: polygon(0% 5%, 100% 0%, 100% 100%, 0% 95%); }
+
+        .hud-title { font-size: 10px; opacity: 0.6; letter-spacing: 2px; margin-bottom: 5px; text-transform: uppercase; }
+        .hud-value { font-family: monospace; font-size: 12px; margin-bottom: 15px; color: #fff; }
+
+        .scan-line {
+            width: 100%; height: 2px; background: #08f7da;
+            margin: 10px 0; position: relative; overflow: hidden;
+        }
+        .scan-line::after {
+            content: ''; position: absolute; top: 0; left: -100%;
+            width: 100%; height: 100%; background: white;
+            animation: scan 2s infinite linear;
+        }
+        @keyframes scan { 100% { left: 100%; } }
+
+        #coords-bar {
+            position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 15px; z-index: 4;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 10px 20px;
+            border: 1px solid rgba(8, 247, 218, 0.3);
+            border-radius: 20px;
+        }
+        .coord-item {
+            text-align: center;
+        }
+        .coord-item strong { font-size: 14px; color: #08f7da; display: block; }
+        .coord-item span { font-size: 10px; opacity: 0.7; color: #fff; }
+    </style>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+</head>
+<body>
+
+<video id="cam" autoplay muted></video>
+
+<div id="hud-left" class="hud-side">
+    <div class="hud-title">Target System</div>
+    <div class="hud-value" style="color:#08f7da; font-size: 16px;">EARTH [TERRA]</div>
+    <div class="hud-title">Orbital Position</div>
+    <div id="val-pos" class="hud-value">X: 0.00 Y: 0.00</div>
+    <div class="scan-line"></div>
+    <div class="hud-title">Zoom Level</div>
+    <div id="val-scale" class="hud-value">1.00x</div>
+</div>
+
+<div id="hud-right" class="hud-side">
+    <div class="hud-title">Data Stream</div>
+    <div id="val-status" class="hud-value" style="font-size: 14px; color: #08f7da;">CONNECTING...</div>
+    <div class="hud-title">Rotation Vector</div>
+    <div id="val-rot" class="hud-value">RX: 0 RY: 0 RZ: 0</div>
+    <div class="scan-line"></div>
+    <div class="hud-title">Map Mode</div>
+    <div id="val-mode" class="hud-value">HOLOGRAM</div>
+</div>
+
+<div id="coords-bar">
+    <div class="coord-item"><span>LATITUDE</span><strong id="val-lat">00.00</strong></div>
+    <div class="coord-item"><span>LONGITUDE</span><strong id="val-lon">00.00</strong></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+
+<script>
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth/window.innerHeight, 0.1, 1000);
+camera.position.z = 5;
+
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const earthGroup = new THREE.Group(); 
+scene.add(earthGroup);
+
+// Ambient and Directional Light
+scene.add(new THREE.AmbientLight(0xffffff, 0.2));
+const sunLight = new THREE.DirectionalLight(0xffffff, 1);
+sunLight.position.set(5, 3, 5);
+scene.add(sunLight);
+
+// 1. EARTH WIREFRAME (The Hologram Base)
+const geometry = new THREE.IcosahedronGeometry(2, 4); // Detailed sphere
+const wireframeMat = new THREE.MeshBasicMaterial({ 
+    color: 0x0044ff, 
+    wireframe: true, 
+    transparent: true, 
+    opacity: 0.3 
+});
+const earthWire = new THREE.Mesh(geometry, wireframeMat);
+earthGroup.add(earthWire);
+
+// 2. EARTH DOTS (For that techy look)
+const pointsMat = new THREE.PointsMaterial({
+    color: 0x08f7da,
+    size: 0.05,
+    transparent: true,
+    opacity: 0.6
+});
+const earthPoints = new THREE.Points(geometry, pointsMat);
+earthGroup.add(earthPoints);
+
+// 3. CONTINENTS (Approximation using Texture if available, else standard sphere)
+// Using a standard earth map texture for the "Map" look
+const textureLoader = new THREE.TextureLoader();
+const earthTexture = textureLoader.load('https://raw.githubusercontent.com/mrdoob/three.js/master/examples/textures/planets/earth_atmos_2048.jpg', 
+    () => { document.getElementById('val-mode').innerText = "SATELLITE LINK"; },
+    undefined,
+    () => { document.getElementById('val-mode').innerText = "WIRE LINK ONLY"; }
+);
+
+const surfaceMat = new THREE.MeshStandardMaterial({
+    map: earthTexture,
+    color: 0xffffff,
+    roughness: 0.5,
+    metalness: 0.1,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending // Holographic feel
+});
+const earthSurface = new THREE.Mesh(new THREE.SphereGeometry(1.95, 64, 64), surfaceMat);
+earthGroup.add(earthSurface);
+
+// 4. ATMOSPHERE GLOW
+const atmoGeo = new THREE.SphereGeometry(2.2, 64, 64);
+const atmoMat = new THREE.ShaderMaterial({
+    vertexShader: `
+        varying vec3 vNormal;
+        void main() {
+            vNormal = normalize(normalMatrix * normal);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+    `,
+    fragmentShader: `
+        varying vec3 vNormal;
+        void main() {
+            float intensity = pow(0.6 - dot(vNormal, vec3(0, 0, 1.0)), 2.0);
+            gl_FragColor = vec4(0.03, 0.6, 1.0, 1.0) * intensity;
+        }
+    `,
+    blending: THREE.AdditiveBlending,
+    side: THREE.BackSide,
+    transparent: true
+});
+const atmosphere = new THREE.Mesh(atmoGeo, atmoMat);
+scene.add(atmosphere);
+
+
+let target = { x: 0, y: 0, s: 1, rx: 0, ry: 0, rz: 0 };
+
+// Camera feed
+navigator.mediaDevices.getUserMedia({ video: true }).then(s => {
+    document.getElementById('cam').srcObject = s;
+});
+
+// WebSocket connection
+const ws = new WebSocket("ws://localhost:8765");
+ws.onopen = () => { document.getElementById('val-status').innerText = "LINK ESTABLISHED"; };
+ws.onclose = () => { document.getElementById('val-status').innerText = "LINK OFFLINE"; };
+
+ws.onmessage = (e) => {
+    const d = JSON.parse(e.data);
+    
+    // Smooth transition vars are handled in animate(), mapping input here
+    // In suit.html: target.x = (d.x - 0.5) * 14;
+    target.x = (d.x - 0.5) * 10;
+    target.y = -(d.y - 0.5) * 8;
+    target.s = d.pinch * 20; // Sensitivity 
+    
+    // Rotation mapping
+    target.rx = d.rx; 
+    target.ry = d.ry; 
+    target.rz = d.rz;
+
+    // HUD Updates
+    document.getElementById('val-pos').innerText = `X: ${d.x.toFixed(2)} Y: ${d.y.toFixed(2)}`;
+    document.getElementById('val-scale').innerText = `${target.s.toFixed(2)}x`;
+    document.getElementById('val-rot').innerText = `RX:${d.rx.toFixed(1)} RY:${d.ry.toFixed(1)}`;
+    
+    // Fake Lat/Lon based on rotation
+    let lat = (d.rx * 50) % 90;
+    let lon = (d.ry * 50) % 180;
+    document.getElementById('val-lat').innerText = lat.toFixed(2);
+    document.getElementById('val-lon').innerText = lon.toFixed(2);
+};
+
+function animate() {
+    requestAnimationFrame(animate);
+    const lerp = 0.1;
+
+    // Position
+    earthGroup.position.x += (target.x - earthGroup.position.x) * lerp;
+    earthGroup.position.y += (target.y - earthGroup.position.y) * lerp;
+
+    // Scale (Zoom)
+    // Base scale 1, max scale 3
+    let s = 1 + (target.s / 5); 
+    if (s < 0.5) s = 0.5;
+    
+    let currentS = earthGroup.scale.x;
+    let newS = currentS + (s - currentS) * lerp;
+    earthGroup.scale.set(newS, newS, newS);
+    atmosphere.scale.set(newS, newS, newS);
+
+    // Rotation
+    // Auto-rotate slowly
+    earthGroup.rotation.y += 0.002;
+    
+    // Hand interact rotation (additive)
+    earthGroup.rotation.x += (target.rx - earthGroup.rotation.x) * lerp;
+    earthGroup.rotation.y += (target.ry * 2 - earthGroup.rotation.y) * 0.05; // Make Y rotation more responsive for "spinning the globe"
+
+    renderer.render(scene, camera);
+}
+
+animate();
+
+window.onresize = () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+};
+</script>
+</body>
+</html>
