@@ -33,7 +33,7 @@ This project has three core pieces that talk to each other to make the magic hap
 
 ### 1. Set up the Python Backend (`app.py`)
 
-First things first, you need to get the hand tracking server up and running.
+Place `hand_landmarker.task` beside [app.py](app.py) before starting the server. Run the command from that directory so the relative model path resolves.
 
 *   **Install Dependencies:**
     If you don't have them already, open your terminal or command prompt and run:
@@ -56,7 +56,7 @@ Now that the backend is listening, you can open the interactive displays.
 *   **Open `index.html`:**
     Do the same for `index.html`. You can have both open at the same time in different tabs or windows!
 
-**Important Note:** When you open the HTML files, your browser will likely ask for permission to use your webcam. You *must* allow it for the hand tracking to work.
+**Camera access:** The Python process opens the webcam through OpenCV. If your operating system prompts for camera access, allow it for the terminal or Python application running `app.py`. The HTML displays receive gesture data over the local WebSocket.
 
 ## How to Interact 
 
@@ -78,4 +78,3 @@ Once everything's running and your webcam is active, try these gestures:
 ---
 
 Feel free to poke around, experiment, and maybe even add your own custom elements or reactor designs! Enjoy playing around with your new, futuristic HUD!
-</code></pre>
